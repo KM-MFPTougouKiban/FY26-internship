@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>経理システム（プロトタイプ）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Yu Gothic UI", "Meiryo", sans-serif;
+      background: #f3f4f6;
+      color: #222;
+    }
+    header {
+      background: #2f4f7f;
+      color: #fff;
+      padding: 12px 24px;
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    main { max-width: 760px; margin: 24px auto; padding: 0 16px; }
+
+    .tabs { display: flex; gap: 4px; }
+    .tab-button {
+      padding: 10px 20px;
+      border: 1px solid #c8ccd2;
+      border-bottom: none;
+      background: #e2e5ea;
+      cursor: pointer;
+      font-size: 15px;
+      border-radius: 6px 6px 0 0;
+    }
+    .tab-button.active { background: #fff; font-weight: bold; }
+
+    .panel {
+      background: #fff;
+      border: 1px solid #c8ccd2;
+      padding: 20px 24px;
+    }
+    .row { display: flex; align-items: center; margin-bottom: 12px; }
+    .row label { width: 140px; font-size: 14px; }
+    .row input { flex: 1; padding: 6px 8px; font-size: 14px; border: 1px solid #aab; border-radius: 4px; }
+
+    .items { margin: 8px 0 16px; }
+    .items-title { font-size: 14px; margin-bottom: 6px; }
+    .items table { width: 100%; border-collapse: collapse; }
+    .items th, .items td { border: 1px solid #c8ccd2; padding: 4px; font-size: 14px; }
+    .items th { background: #eef0f3; font-weight: normal; }
+    .items td.no { width: 32px; text-align: center; }
+    .items input { width: 100%; padding: 5px 6px; font-size: 14px; border: 1px solid #ccd; border-radius: 3px; }
+
+    .actions { margin-top: 20px; text-align: right; }
+    .submit {
+      padding: 10px 28px;
+      font-size: 15px;
+      background: #2f4f7f;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .message { margin-top: 12px; padding: 10px 12px; border-radius: 4px; display: none; font-size: 14px; }
+    .message.success { display: block; background: #e3f4e6; color: #1d6b2e; }
+    .message.error { display: block; background: #fde8e8; color: #a12020; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>経理システム（プロトタイプ）</h1>
+  </header>
+
+  <main>
+    <div class="tabs" id="tabs"></div>
+    <div class="panel">
+      <form id="form" novalidate></form>
+      <div class="message" id="message"></div>
+    </div>
+  </main>
+
+  <script>
+    // ===== 画面の定義 =====
+    // 各タブの項目を、上から表示する順に並べています。
+    // type: "text" = 文字, "date" = 日付, "number" = 金額などの数値, "items" = 明細（3行）
+    const TABS = {
+      sales: {
+        title: "売上登録",
+        fields: [
+          { key: "customer",    label: "取引先",   type: "text" },
+          { key: "orderDate",   label: "注文日",   type: "date" },
+          { key: "orderNumber", label: "注文番号", type: "text" },
+          { key: "items",       label: "明細",     type: "items", columns: ["name", "quantity", "unitPrice"] },
+          { key: "subtotal",    label: "小計",     type: "number" },
+          { key: "tax",         label: "消費税",   type: "number" },
+          { key: "total",       label: "合計",     type: "number" },
+          { key: "staff",       label: "担当者名", type: "text" }
+        ]
+      },
+      purchase: {
+        title: "仕入登録",
+        fields: [
+          { key: "poNumber",    label: "発注番号", type: "text" },
+          { key: "total",       label: "合計",     type: "number" },
+          { key: "subtotal",    label: "小計",     type: "number" },
+          { key: "tax",         label: "消費税",   type: "number" },
+          { key: "supplier",    label: "仕入先",   type: "text" },
+          { key: "items",       label: "明細",     type: "items", columns: ["name", "unitPrice", "quantity"] },
+          { key: "poDate",      label: "発注日",   type: "date" },
+          { key: "staff",       label: "担当者名", type: "text" }
+        ]
+      },
+      payment: {
+        title: "支払登録",
+        fields: [
+          { key: "staff",         label: "担当者名",   type: "text" },
+          { key: "total",         label: "合計",       type: "number" },
+          { key: "dueDate",       label: "支払期日",   type: "date" },
+          { key: "payee",         label: "支払先",     type: "text" },
+          { key: "invoiceNumber", label: "請求書番号", type: "text" },
+          { key: "invoiceDate",   label: "請求日",     type: "date" },
+          { key: "items",         label: "明細",       type: "items", columns: ["quantity", "name", "unitPrice"] },
+          { key: "subtotal",      label: "小計",       type: "number" },
+          { key: "tax",           label: "消費税",     type: "number" }
+        ]
+      }
+    };
+
+    // 明細の列の定義
+    const ITEM_COLUMNS = {
+      name:      { label: "品名", type: "text" },
+      quantity:  { label: "数量", type: "number" },
+      unitPrice: { label: "単価", type: "number" }
+    };
+    const ITEM_ROWS = 3;
+
+    const STORAGE_KEY = "keiri-records";
+
+    let currentTab = "sales";
+
+    // ===== 画面を作る =====
+    function renderTabs() {
+      const tabs = document.getElementById("tabs");
+      tabs.innerHTML = "";
+      for (const id of Object.keys(TABS)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tab-button" + (id === currentTab ? " active" : "");
+        button.textContent = TABS[id].title;
+        button.addEventListener("click", () => {
+          currentTab = id;
+          hideMessage();
+          renderTabs();
+          renderForm();
+        });
+        tabs.appendChild(button);
+      }
+    }
+
+    function renderForm() {
+      const form = document.getElementById("form");
+      form.innerHTML = "";
+
+      for (const field of TABS[currentTab].fields) {
+        if (field.type === "items") {
+          form.appendChild(createItemsTable(field));
+        } else {
+          form.appendChild(createRow(field));
+        }
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      actions.innerHTML = '<button type="submit" class="submit">登録</button>';
+      form.appendChild(actions);
+    }
+
+    function createRow(field) {
+      const row = document.createElement("div");
+      row.className = "row";
+
+      const label = document.createElement("label");
+      label.htmlFor = field.key;
+      label.textContent = field.label;
+
+      const input = document.createElement("input");
+      input.id = field.key;
+      input.name = field.key;
+      input.type = "text";
+      input.autocomplete = "off";
+      if (field.type === "date") input.placeholder = "例：2026/11/25";
+
+      row.appendChild(label);
+      row.appendChild(input);
+      return row;
+    }
+
+    function createItemsTable(field) {
+      const wrapper = document.createElement("div");
+      wrapper.className = "items";
+
+      const title = document.createElement("div");
+      title.className = "items-title";
+      title.textContent = field.label;
+      wrapper.appendChild(title);
+
+      const table = document.createElement("table");
+
+      const headRow = document.createElement("tr");
+      headRow.appendChild(document.createElement("th"));
+      for (const col of field.columns) {
+        const th = document.createElement("th");
+        th.textContent = ITEM_COLUMNS[col].label;
+        headRow.appendChild(th);
+      }
+      table.appendChild(headRow);
+
+      for (let i = 1; i <= ITEM_ROWS; i++) {
+        const tr = document.createElement("tr");
+        const no = document.createElement("td");
+        no.className = "no";
+        no.textContent = i;
+        tr.appendChild(no);
+
+        for (const col of field.columns) {
+          const td = document.createElement("td");
+          const input = document.createElement("input");
+          input.type = "text";
+          input.name = `item${i}_${col}`;
+          input.autocomplete = "off";
+          td.appendChild(input);
+          tr.appendChild(td);
+        }
+        table.appendChild(tr);
+      }
+
+      wrapper.appendChild(table);
+      return wrapper;
+    }
+
+    // ===== 入力チェック =====
+    function isNumber(value) {
+      // 半角数字だけを数値として受け付ける
+      return /^[0-9]+$/.test(value);
+    }
+
+    function readForm() {
+      const form = document.getElementById("form");
+      const data = {};
+      const errors = [];
+
+      for (const field of TABS[currentTab].fields) {
+        if (field.type === "items") {
+          data.items = [];
+          for (let i = 1; i <= ITEM_ROWS; i++) {
+            const item = {};
+            let filled = false;
+            for (const col of field.columns) {
+              const value = form.elements[`item${i}_${col}`].value.trim();
+              item[col] = value;
+              if (value !== "") filled = true;
+            }
+            if (!filled) continue; // 空の行は無視
+
+            for (const col of field.columns) {
+              const colDef = ITEM_COLUMNS[col];
+              if (item[col] === "") {
+                errors.push(`明細${i}行目の${colDef.label}を入力してください。`);
+              } else if (colDef.type === "number" && !isNumber(item[col])) {
+                errors.push(`明細${i}行目の${colDef.label}：数値を入力してください。`);
+              }
+            }
+            data.items.push(item);
+          }
+          if (data.items.length === 0) {
+            errors.push("明細を1行以上入力してください。");
+          }
+        } else {
+          const value = form.elements[field.key].value.trim();
+          data[field.key] = value;
+          if (value === "") {
+            errors.push(`${field.label}を入力してください。`);
+          } else if (field.type === "number" && !isNumber(value)) {
+            errors.push(`${field.label}：数値を入力してください。`);
+          }
+        }
+      }
+
+      return { data, errors };
+    }
+
+    // ===== 登録 =====
+    function saveRecord(data) {
+      let records = [];
+      try {
+        records = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+      } catch (e) {
+        records = [];
+      }
+      records.push({
+        type: currentTab,
+        registeredAt: new Date().toISOString(),
+        data: data
+      });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    }
+
+    function showMessage(text, kind) {
+      const message = document.getElementById("message");
+      message.className = "message " + kind;
+      message.textContent = text;
+    }
+
+    function hideMessage() {
+      document.getElementById("message").className = "message";
+    }
+
+    document.getElementById("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const { data, errors } = readForm();
+
+      if (errors.length > 0) {
+        showMessage(errors.join("\n"), "error");
+        document.getElementById("message").style.whiteSpace = "pre-line";
+        return;
+      }
+
+      saveRecord(data);
+      document.getElementById("form").reset(); // 入力欄をすべて空に戻す
+      showMessage("登録しました", "success");
+    });
+
+    // ===== 起動 =====
+    renderTabs();
+    renderForm();
+  </script>
+</body>
+</html>
